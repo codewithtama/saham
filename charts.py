@@ -909,7 +909,7 @@ def buat_pie_chart_alokasi(labels: list[str], values: list[float], judul: str) -
         colors = colors[:len(labels)]
 
     # Draw pie chart (Donut Style)
-    wedges, texts, autotexts = ax.pie(
+    pie_res = ax.pie(
         values,
         labels=labels,
         autopct="%1.1f%%",
@@ -918,7 +918,13 @@ def buat_pie_chart_alokasi(labels: list[str], values: list[float], judul: str) -
         textprops=dict(color="#ffffff", fontsize=8.5, fontweight="bold"),
         wedgeprops=dict(width=0.4, edgecolor="#000000", linewidth=1.5)
     )
-
+    
+    if len(pie_res) == 3:
+        wedges, texts, autotexts = pie_res
+    else:
+        wedges, texts = pie_res
+        autotexts = []
+        
     # Sesuaikan style teks agar tidak tabrakan
     for autotext in autotexts:
         autotext.set_fontsize(8.5)
@@ -968,4 +974,161 @@ def buat_bar_chart_dividen(tickers: list[str], values: list[float], judul: str) 
     ax.set_title(judul, color="#ffa500", fontsize=11, fontweight="bold", pad=15, loc="left")
     plt.tight_layout()
     return fig
+
+
+def buat_chart_relative_valuation(
+    df_peers: pd.DataFrame, target_ticker: str, sector_name: str
+) -> plt.Figure:
+    """
+    Membuat scatter plot relative valuation (PBV vs ROE %) grup sejenis (peer group).
+    Sumbu X = PBV (Valuasi)
+    Sumbu Y = ROE (%) (Profitabilitas)
+    Garis median membagi 4 kuadran: Golden Zone, Premium Buy, Value Trap, Overvalued.
+    """
+    fig, ax = plt.subplots(figsize=(11, 5.5), facecolor="#000000")
+    ax.set_facecolor("#000000")
+    
+    # 1. Pastikan kolom yang dibutuhkan ada dan konversi ke numeric
+    df = df_peers.copy()
+    df["PBV"] = pd.to_numeric(df["PBV"], errors="coerce").fillna(0.0)
+    df["ROE (%)"] = pd.to_numeric(df["ROE (%)"], errors="coerce").fillna(0.0)
+    
+    # Target ticker clean
+    target_code = target_ticker.replace(".JK", "")
+    
+    # 2. Hitung median (kita saring data != 0.0 agar median akurat)
+    valid_pbv = df["PBV"][df["PBV"] > 0]
+    valid_roe = df["ROE (%)"][df["ROE (%)"] != 0.0]
+    
+    median_pbv = float(valid_pbv.median()) if not valid_pbv.empty else 1.0
+    median_roe = float(valid_roe.median()) if not valid_roe.empty else 10.0
+    
+    # 3. Plot peers
+    for _, row in df.iterrows():
+        code = row["Kode"]
+        pbv = row["PBV"]
+        roe = row["ROE (%)"]
+        is_target = (row["_ticker"] == target_ticker)
+        
+        if is_target:
+            # Emiten target digambar sebagai bintang besar oranye menyala
+            ax.scatter(
+                pbv, roe,
+                color="#ffa500",
+                marker="*",
+                s=300,
+                edgecolors="#ffffff",
+                linewidths=1.5,
+                zorder=5,
+                label=f"{code} (Target)"
+            )
+            # Label dengan font tebal putih
+            ax.text(
+                pbv + 0.05, roe + 0.2,
+                code,
+                color="#ffffff",
+                fontsize=9.5,
+                fontweight="bold",
+                zorder=6
+            )
+        else:
+            # Emiten kompetitor digambar sebagai bubble abu-abu semi-transparan
+            ax.scatter(
+                pbv, roe,
+                color="#8b949e",
+                alpha=0.6,
+                s=120,
+                edgecolors="#222222",
+                linewidths=1,
+                zorder=4
+            )
+            # Label kompetitor abu-abu
+            ax.text(
+                pbv + 0.05, roe + 0.2,
+                code,
+                color="#8b949e",
+                fontsize=8,
+                zorder=5
+            )
+            
+    # 4. Tambahkan garis median sektoral
+    ax.axvline(median_pbv, color="#333333", linestyle="--", linewidth=1.2, zorder=2)
+    ax.axhline(median_roe, color="#333333", linestyle="--", linewidth=1.2, zorder=2)
+    
+    # 5. Beri label kuadran
+    xlim = ax.get_xlim()
+    ylim = ax.get_ylim()
+    
+    # Lebarkan sedikit range agar teks kuadran tidak menempel di tepi
+    margin_x = (xlim[1] - xlim[0]) * 0.15
+    margin_y = (ylim[1] - ylim[0]) * 0.15
+    ax.set_xlim(xlim[0] - margin_x/2, xlim[1] + margin_x)
+    ax.set_ylim(ylim[0] - margin_y/2, ylim[1] + margin_y)
+    
+    # Update range setelah dilebarkan
+    xlim = ax.get_xlim()
+    ylim = ax.get_ylim()
+    
+    # Label Kuadran
+    # Kiri Atas: Golden Zone
+    ax.text(
+        xlim[0] + (median_pbv - xlim[0])*0.1,
+        ylim[1] - (ylim[1] - median_roe)*0.15,
+        "🏆 GOLDEN ZONE\n(Murah & ROE Tinggi)",
+        color="#00e676", fontsize=7.5, fontweight="bold", alpha=0.75,
+        va="top", ha="left"
+    )
+    # Kanan Atas: Premium Performers
+    ax.text(
+        xlim[1] - (xlim[1] - median_pbv)*0.1,
+        ylim[1] - (ylim[1] - median_roe)*0.15,
+        "💎 PREMIUM\n(Bagus tapi Mahal)",
+        color="#00e5ff", fontsize=7.5, fontweight="bold", alpha=0.75,
+        va="top", ha="right"
+    )
+    # Kiri Bawah: Value Traps
+    ax.text(
+        xlim[0] + (median_pbv - xlim[0])*0.1,
+        ylim[0] + (median_roe - ylim[0])*0.15,
+        "⚠️ VALUE TRAP\n(Murah tapi ROE Rendah)",
+        color="#ffa500", fontsize=7.5, fontweight="bold", alpha=0.75,
+        va="bottom", ha="left"
+    )
+    # Kanan Bawah: Overvalued
+    ax.text(
+        xlim[1] - (xlim[1] - median_pbv)*0.1,
+        ylim[0] + (median_roe - ylim[0])*0.15,
+        "🚨 OVERPRICED\n(Mahal & ROE Rendah)",
+        color="#ff1744", fontsize=7.5, fontweight="bold", alpha=0.75,
+        va="bottom", ha="right"
+    )
+    
+    # 6. Label dan Style
+    ax.set_xlabel("Price to Book Value (PBV) - Valuasi", color="#8b949e", fontsize=9, fontweight="bold")
+    ax.set_ylabel("Return on Equity (ROE %) - Profitabilitas", color="#8b949e", fontsize=9, fontweight="bold")
+    ax.tick_params(colors="#8b949e", labelsize=8)
+    
+    # Grid
+    ax.grid(color="#121212", linestyle="-", linewidth=0.8)
+    for spine in ax.spines.values():
+        spine.set_color("#222222")
+        
+    ax.set_title(
+        f"Matriks Valuasi Sektoral (PBV vs ROE) - Sektor: {sector_name}",
+        color="#ffa500", fontsize=11, fontweight="bold", pad=15, loc="left"
+    )
+    
+    # Tambahkan garis penjelas median
+    ax.text(
+        median_pbv, ylim[0] + (ylim[1]-ylim[0])*0.05, f"Median PBV Sektor: {median_pbv:.2f}x",
+        color="#555555", fontsize=7, rotation=90, ha="right", va="bottom"
+    )
+    ax.text(
+        xlim[0] + (xlim[1]-xlim[0])*0.05, median_roe, f"Median ROE Sektor: {median_roe:.2f}%",
+        color="#555555", fontsize=7, ha="left", va="bottom"
+    )
+    
+    plt.tight_layout()
+    return fig
+
 

@@ -38,6 +38,7 @@ from charts import (
     buat_efficient_frontier_chart,
     buat_pie_chart_alokasi,
     buat_bar_chart_dividen,
+    buat_chart_relative_valuation,
 )
 from data_loader import (
     SAHAM_IDX,
@@ -61,6 +62,7 @@ from features import (
     tambah_ke_watchlist,
     optimasi_portofolio_monte_carlo,
     hitung_analitik_dividen,
+    ambil_peer_valuation_data,
 )
 from indicators import (
     hitung_konsensus_sinyal,
@@ -1071,73 +1073,250 @@ with tab_analisa:
         df_utama = dfs[0]
         fund_utama = fundamentals[0]
 
-        tampilkan_profil_perusahaan(fund_utama, t_utama)
-        st.divider()
-        tampilkan_analisis_fundamental_tambahan(t_utama, fund_utama)
-        st.divider()
+        tab_profil, tab_teknikal, tab_bloomberg_rv = st.tabs([
+            "📋 Profil & Keuangan", 
+            "📈 Grafik & Teknikal", 
+            "📊 Bloomberg COMP / RV"
+        ])
 
-        tampilkan_metrik_dan_sinyal(df_utama, t_utama, timeframe)
-        st.divider()
+        with tab_profil:
+            tampilkan_profil_perusahaan(fund_utama, t_utama)
+            st.divider()
+            tampilkan_analisis_fundamental_tambahan(t_utama, fund_utama)
+            st.divider()
 
-        # Tombol Watchlist
-        wl_kini = baca_watchlist()
-        if t_utama in wl_kini:
-            if st.button(f"Hapus {t_utama.replace('.JK','')} dari Watchlist", key="btn_wl_hapus"):
-                hapus_dari_watchlist(t_utama)
-                st.success(f"{t_utama.replace('.JK','')} dihapus dari Watchlist.")
-                st.rerun()
-        else:
-            if st.button(f"Tambah {t_utama.replace('.JK','')} ke Watchlist", key="btn_wl_tambah"):
-                tambah_ke_watchlist(t_utama)
-                st.success(f"{t_utama.replace('.JK','')} ditambahkan ke Watchlist.")
-                st.rerun()
+            # Tombol Watchlist
+            wl_kini = baca_watchlist()
+            if t_utama in wl_kini:
+                if st.button(f"Hapus {t_utama.replace('.JK','')} dari Watchlist", key="btn_wl_hapus"):
+                    hapus_dari_watchlist(t_utama)
+                    st.success(f"{t_utama.replace('.JK','')} dihapus dari Watchlist.")
+                    st.rerun()
+            else:
+                if st.button(f"Tambah {t_utama.replace('.JK','')} ke Watchlist", key="btn_wl_tambah"):
+                    tambah_ke_watchlist(t_utama)
+                    st.success(f"{t_utama.replace('.JK','')} ditambahkan ke Watchlist.")
+                    st.rerun()
 
-        st.divider()
-        st.subheader("Grafik Utama")
-        sr_utama = hitung_support_resistance(df_utama) if show_sr else None
-        fig_candle = buat_candlestick(
-            df_utama, t_utama, show_ma20, show_ma50, show_bb, tipe_grafik, show_regression, sr_utama
-        )
-        st.pyplot(fig_candle, use_container_width=True)
-        plt.close(fig_candle)
+        with tab_teknikal:
+            tampilkan_metrik_dan_sinyal(df_utama, t_utama, timeframe)
+            st.divider()
+            st.subheader("Grafik Utama")
+            sr_utama = hitung_support_resistance(df_utama) if show_sr else None
+            fig_candle = buat_candlestick(
+                df_utama, t_utama, show_ma20, show_ma50, show_bb, tipe_grafik, show_regression, sr_utama
+            )
+            st.pyplot(fig_candle, use_container_width=True)
+            plt.close(fig_candle)
 
-        if show_rsi:
-            st.subheader("RSI -- Apakah Saham Mulai Terlalu Mahal/Murah?")
-            fig_rsi = buat_rsi_chart(df_utama)
-            st.pyplot(fig_rsi, use_container_width=True)
-            plt.close(fig_rsi)
+            if show_rsi:
+                st.subheader("RSI -- Apakah Saham Mulai Terlalu Mahal/Murah?")
+                fig_rsi = buat_rsi_chart(df_utama)
+                st.pyplot(fig_rsi, use_container_width=True)
+                plt.close(fig_rsi)
 
-        if show_macd:
-            st.subheader("MACD")
-            fig_macd = buat_macd_chart(df_utama)
-            st.pyplot(fig_macd, use_container_width=True)
-            plt.close(fig_macd)
+            if show_macd:
+                st.subheader("MACD")
+                fig_macd = buat_macd_chart(df_utama)
+                st.pyplot(fig_macd, use_container_width=True)
+                plt.close(fig_macd)
 
-        if show_vol:
-            st.subheader("Naik-Turun Harga Harian")
-            fig_v = buat_volatilitas_chart(df_utama, t_utama)
-            st.pyplot(fig_v, use_container_width=True)
-            plt.close(fig_v)
+            if show_vol:
+                st.subheader("Naik-Turun Harga Harian")
+                fig_v = buat_volatilitas_chart(df_utama, t_utama)
+                st.pyplot(fig_v, use_container_width=True)
+                plt.close(fig_v)
 
-        if show_stoch:
-            st.subheader("Stochastic -- Tanda Harga Mulai Berbalik")
-            fig_stoch = buat_stochastic_chart(df_utama)
-            st.pyplot(fig_stoch, use_container_width=True)
-            plt.close(fig_stoch)
+            if show_stoch:
+                st.subheader("Stochastic -- Tanda Harga Mulai Berbalik")
+                fig_stoch = buat_stochastic_chart(df_utama)
+                st.pyplot(fig_stoch, use_container_width=True)
+                plt.close(fig_stoch)
 
-        if show_obv:
-            st.subheader("OBV -- Dukungan dari Volume")
-            fig_obv = buat_obv_chart(df_utama)
-            st.pyplot(fig_obv, use_container_width=True)
-            plt.close(fig_obv)
+            if show_obv:
+                st.subheader("OBV -- Dukungan dari Volume")
+                fig_obv = buat_obv_chart(df_utama)
+                st.pyplot(fig_obv, use_container_width=True)
+                plt.close(fig_obv)
 
-        if show_atr:
-            st.subheader("ATR -- Lebar Gerak Harga")
-            fig_atr = buat_atr_chart(df_utama)
-            st.pyplot(fig_atr, use_container_width=True)
-            plt.close(fig_atr)
+            if show_atr:
+                st.subheader("ATR -- Lebar Gerak Harga")
+                fig_atr = buat_atr_chart(df_utama)
+                st.pyplot(fig_atr, use_container_width=True)
+                plt.close(fig_atr)
 
-        tampilkan_data_historis(df_utama, t_utama)
+            tampilkan_data_historis(df_utama, t_utama)
+
+        with tab_bloomberg_rv:
+            st.markdown(
+                """
+                <div style="background-color: #060606; border: 1px solid #ffa500; border-left: 5px solid #ffa500; padding: 12px 18px; margin-bottom: 20px; font-family: 'JetBrains Mono', monospace;">
+                    <div style="color: #ffa500; font-weight: bold; font-size: 13px;">Bloomberg Terminal -- RV <GO> (Relative Valuation)</div>
+                    <div style="font-size: 11px; color: #8b949e; margin-top: 4px;">
+                        Mendeteksi kelompok industri sejenis (Peers) secara otomatis dan membandingkan valuasi finansial (Relative Valuation).
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
+            
+            with st.spinner("Memproses data komparatif sektoral..."):
+                rv_data = ambil_peer_valuation_data(t_utama)
+                
+            if not rv_data:
+                st.warning("Data Relative Valuation tidak dapat diolah. Pastikan data fundamental lengkap.")
+            else:
+                sektor_name = rv_data["sektor"]
+                df_peers = rv_data["df_peers"]
+                avg_stats = rv_data["avg_stats"]
+                med_stats = rv_data["med_stats"]
+                premium_pct = rv_data["premium_pct"]
+                
+                st.markdown(f"### Sektor Industri: **{sektor_name}**")
+                
+                # Buat baris average dan median untuk dimasukkan ke tabel peers
+                rows_tbl = []
+                for _, row in df_peers.iterrows():
+                    code = row["Kode"]
+                    is_tgt = (row["_ticker"] == t_utama)
+                    
+                    # Tandai target emiten dengan simbol bintang di tabel
+                    label_code = f"★ {code}" if is_tgt else code
+                    
+                    rows_tbl.append({
+                        "Kode": label_code,
+                        "Nama Perusahaan": row["Nama"],
+                        "Market Cap": row["Market Cap"],
+                        "P/E": f"{row['P/E']:.2f}x" if row['P/E'] > 0 else "N/A",
+                        "PBV": f"{row['PBV']:.2f}x" if row['PBV'] > 0 else "N/A",
+                        "ROE": f"{row['ROE (%)']:.2f}%",
+                        "DER": f"{row['DER (%)']:.2f}%" if row['DER (%)'] > 0 else "N/A",
+                        "Div Yield": f"{row['Div Yield (%)']:.2f}%" if row['Div Yield (%)'] > 0 else "0.00%",
+                        "_raw_pe": row['P/E'],
+                        "_raw_pbv": row['PBV'],
+                        "_raw_roe": row['ROE (%)'],
+                    })
+                    
+                # Tambahkan Rata-rata Sektor
+                rows_tbl.append({
+                    "Kode": "SECTOR AVERAGE",
+                    "Nama Perusahaan": "Rata-rata Kelompok Sejenis",
+                    "Market Cap": "-",
+                    "P/E": f"{avg_stats['P/E']:.2f}x",
+                    "PBV": f"{avg_stats['PBV']:.2f}x",
+                    "ROE": f"{avg_stats['ROE (%)']:.2f}%",
+                    "DER": f"{avg_stats['DER (%)']:.2f}%",
+                    "Div Yield": f"{avg_stats['Div Yield (%)']:.2f}%",
+                    "_raw_pe": avg_stats['P/E'],
+                    "_raw_pbv": avg_stats['PBV'],
+                    "_raw_roe": avg_stats['ROE (%)'],
+                })
+                
+                # Tambahkan Median Sektor
+                rows_tbl.append({
+                    "Kode": "SECTOR MEDIAN",
+                    "Nama Perusahaan": "Median Kelompok Sejenis",
+                    "Market Cap": "-",
+                    "P/E": f"{med_stats['P/E']:.2f}x",
+                    "PBV": f"{med_stats['PBV']:.2f}x",
+                    "ROE": f"{med_stats['ROE (%)']:.2f}%",
+                    "DER": f"{med_stats['DER (%)']:.2f}%",
+                    "Div Yield": f"{med_stats['Div Yield (%)']:.2f}%",
+                    "_raw_pe": med_stats['P/E'],
+                    "_raw_pbv": med_stats['PBV'],
+                    "_raw_roe": med_stats['ROE (%)'],
+                })
+                
+                df_tbl_show = pd.DataFrame(rows_tbl)
+                
+                # Render tabel dengan gaya high-density
+                st.dataframe(
+                    df_tbl_show.drop(columns=["_raw_pe", "_raw_pbv", "_raw_roe"]),
+                    use_container_width=True,
+                    hide_index=True
+                )
+                
+                st.divider()
+                
+                # Tampilkan scatter plot kuadran
+                col_chart, col_analysis = st.columns([7, 5])
+                
+                with col_chart:
+                    fig_rv = buat_chart_relative_valuation(df_peers, t_utama, sektor_name)
+                    st.pyplot(fig_rv, use_container_width=True)
+                    plt.close(fig_rv)
+                    
+                with col_analysis:
+                    st.markdown("#### 🔍 Ringkasan Analisis Bloomberg RV")
+                    
+                    target_row = df_peers[df_peers["_ticker"] == t_utama]
+                    if not target_row.empty:
+                        t_pe = float(target_row["P/E"].values[0])
+                        t_pbv = float(target_row["PBV"].values[0])
+                        t_roe = float(target_row["ROE (%)"].values[0])
+                        
+                        s_avg_pe = avg_stats["P/E"]
+                        s_avg_pbv = avg_stats["PBV"]
+                        s_avg_roe = avg_stats["ROE (%)"]
+                        
+                        # Beri penilaian valuasi berdasarkan P/E & PBV
+                        pe_status = "lebih murah" if t_pe < s_avg_pe else "lebih mahal"
+                        pbv_status = "di bawah" if t_pbv < s_avg_pbv else "di atas"
+                        roe_status = "lebih efisien" if t_roe > s_avg_roe else "kurang efisien"
+                        
+                        pe_diff = premium_pct.get("P/E", 0.0)
+                        pbv_diff = premium_pct.get("PBV", 0.0)
+                        roe_diff = premium_pct.get("ROE (%)", 0.0)
+                        
+                        st.markdown(
+                            f"""
+                            Berdasarkan data fundamental industri **{sektor_name}**:
+                            
+                            * **Rasio P/E (Harga vs Pendapatan)**:
+                              Saham ini memiliki P/E **{t_pe:.2f}x** sedangkan rata-rata sektor adalah **{s_avg_pe:.2f}x** ({pe_status} sekitar **{abs(pe_diff):.1f}%**).
+                              
+                            * **Rasio PBV (Harga vs Aset Bersih)**:
+                              Saham ini dihargai dengan PBV **{t_pbv:.2f}x** dibandingkan rata-rata sektor sebesar **{s_avg_pbv:.2f}x** ({pbv_status} sekitar **{abs(pbv_diff):.1f}%**).
+                              
+                            * **Kinerja Efisiensi Modal (ROE)**:
+                              Kemampuan emiten menghasilkan laba bersih dari ekuitas adalah **{t_roe:.2f}%** sedangkan rata-rata sektor adalah **{s_avg_roe:.2f}%** ({roe_status} sebesar **{roe_diff:+.1f}%** secara relatif).
+                            """
+                        )
+                        
+                        # Simpulkan kuadran posisi
+                        valid_pbv = df_peers["PBV"][df_peers["PBV"] > 0]
+                        valid_roe = df_peers["ROE (%)"][df_peers["ROE (%)"] != 0.0]
+                        med_pbv = float(valid_pbv.median()) if not valid_pbv.empty else 1.0
+                        med_roe = float(valid_roe.median()) if not valid_roe.empty else 10.0
+                        
+                        if t_pbv <= med_pbv and t_roe >= med_roe:
+                            quadrant = "🏆 GOLDEN ZONE (Murah & ROE Tinggi)"
+                            explanation = "Emiten ini sangat menarik secara finansial karena diperdagangkan dengan valuasi murah (di bawah median sektor) namun mampu menghasilkan efisiensi modal yang tinggi (di atas median sektor)."
+                            color = "#00e676"
+                        elif t_pbv > med_pbv and t_roe >= med_roe:
+                            quadrant = "💎 PREMIUM (Bagus tapi Mahal)"
+                            explanation = "Emiten ini memiliki kinerja profitabilitas di atas rata-rata industri, namun pasar menghargainya dengan harga premium yang cukup mahal. Layak beli untuk jangka panjang jika Anda toleran dengan harga premium."
+                            color = "#00e5ff"
+                        elif t_pbv <= med_pbv and t_roe < med_roe:
+                            quadrant = "⚠️ VALUE TRAP (Murah tapi ROE Rendah)"
+                            explanation = "Meskipun valuasi saham ini terlihat murah secara harga, kinerjanya dalam menghasilkan laba dari ekuitas berada di bawah median industri. Berhati-hatilah terhadap potensi jebakan nilai (*value trap*)."
+                            color = "#ffa500"
+                        else:
+                            quadrant = "🚨 OVERPRICED (Mahal & ROE Rendah)"
+                            explanation = "Emiten berada di kuadran paling tidak menguntungkan: valuasinya relatif mahal dibandingkan peers, tetapi efisiensi modalnya (ROE) justru berada di bawah median industri."
+                            color = "#ff1744"
+                            
+                        st.markdown(
+                            f"""
+                            <div style="background-color: #0c0c0c; border: 1px solid {color}; padding: 12px; border-radius: 0px; margin-top: 15px; font-family: 'JetBrains Mono', monospace;">
+                                <div style="color: {color}; font-weight: bold; font-size: 12px; margin-bottom: 5px;">KLASIFIKASI VALUASI:</div>
+                                <div style="color: #ffffff; font-weight: bold; font-size: 13px; margin-bottom: 5px;">{quadrant}</div>
+                                <div style="color: #8b949e; font-size: 11px; line-height: 1.4;">{explanation}</div>
+                            </div>
+                            """,
+                            unsafe_allow_html=True
+                        )
+
 
 
 

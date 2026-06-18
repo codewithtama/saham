@@ -532,3 +532,66 @@ def hitung_analitik_dividen(portfolio: list[dict]) -> dict:
         "detail_emiten": detail_emiten
     }
 
+
+def ambil_peer_valuation_data(target_ticker: str) -> dict | None:
+    """
+    Mengambil data fundamental target emiten, mencari semua emiten dengan sektor yang sama,
+    dan menghitung rata-rata & median serta perbandingan premium/diskon.
+    """
+    from data_loader import ambil_fundamental
+    
+    # 1. Ambil fundamental emiten target
+    fund_target = ambil_fundamental(target_ticker)
+    if not fund_target or "sektor" not in fund_target:
+        return None
+        
+    sektor_target = fund_target["sektor"]
+    
+    # 2. Ambil data fundamental semua emiten dari cache
+    df_all = ambil_semua_fundamental_raw()
+    if df_all.empty or "Sektor" not in df_all.columns:
+        return None
+        
+    # 3. Filter berdasarkan sektor yang sama
+    df_peers = df_all[df_all["Sektor"] == sektor_target].copy()
+    if df_peers.empty:
+        return None
+        
+    # 4. Hitung statistik deskriptif sektor (Average & Median)
+    cols_numerik = ["P/E", "PBV", "ROE (%)", "DER (%)", "Div Yield (%)"]
+    avg_stats = {}
+    med_stats = {}
+    
+    for col in cols_numerik:
+        # Saring nilai yang valid (yaitu tidak sama dengan 0.0) untuk keakuratan statistik
+        valid_vals = df_peers[col][df_peers[col] != 0.0]
+        if not valid_vals.empty:
+            avg_stats[col] = float(valid_vals.mean())
+            med_stats[col] = float(valid_vals.median())
+        else:
+            avg_stats[col] = 0.0
+            med_stats[col] = 0.0
+            
+    # 5. Hitung premium/diskon emiten target terhadap average sektor
+    target_row = df_peers[df_peers["_ticker"] == target_ticker]
+    premium_pct = {}
+    if not target_row.empty:
+        for col in cols_numerik:
+            t_val = float(target_row[col].values[0])
+            s_avg = avg_stats[col]
+            if s_avg > 0:
+                premium_pct[col] = ((t_val - s_avg) / s_avg) * 100
+            else:
+                premium_pct[col] = 0.0
+                
+    # Urutkan df_peers berdasarkan Market Cap
+    if "_market_cap" in df_peers.columns:
+        df_peers = df_peers.sort_values(by="_market_cap", ascending=False).reset_index(drop=True)
+        
+    return {
+        "sektor": sektor_target,
+        "df_peers": df_peers,
+        "avg_stats": avg_stats,
+        "med_stats": med_stats,
+        "premium_pct": premium_pct
+    }
