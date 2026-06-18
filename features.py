@@ -322,3 +322,213 @@ def hitung_portfolio_summary(entries: list[dict]) -> pd.DataFrame:
         })
 
     return pd.DataFrame(rows)
+
+
+# ============================================================
+# OPTIMASI PORTOFOLIO & PLANNER DIVIDEN (MODERN MARKOWITZ)
+# ============================================================
+
+def optimasi_portofolio_monte_carlo(
+    tickers: list[str], risk_free_rate: float = 0.06, num_portfolios: int = 10000
+) -> dict | None:
+    """
+    Menghitung optimasi portofolio Mean-Variance menggunakan simulasi Monte Carlo.
+    Mengunduh data Close 1 tahun untuk menghitung return harian dan kovarians.
+    Mengembalikan dict dengan data simulasi dan portofolio optimal (Max Sharpe & Min Vol).
+    """
+    from data_loader import ambil_data
+
+    if len(tickers) < 2:
+        return None
+
+    closes = {}
+    # Coba period terbaik yang tersedia (1y -> 6mo -> 3mo) untuk menangani kendala offline cache
+    for period in ["1y", "6mo", "3mo"]:
+        closes = {}
+        with ThreadPoolExecutor(max_workers=min(5, len(tickers))) as ex:
+            futures = {ex.submit(ambil_data, t, period): t for t in tickers}
+            for future in as_completed(futures):
+                t = futures[future]
+                try:
+                    df = future.result()
+                    if df is not None and not df.empty:
+                        closes[t] = df["Close"]
+                except Exception:
+                    pass
+        if len(closes) >= 2:
+            break
+
+    if len(closes) < 2:
+        return None
+
+    df_closes = pd.DataFrame(closes)
+    df_closes = df_closes.ffill().bfill().dropna()
+
+    if len(df_closes) < 30:  # Minimal 30 hari perdagangan untuk data yang valid
+        return None
+
+    # Hitung return harian
+    df_returns = df_closes.pct_change().dropna()
+    if df_returns.empty:
+        return None
+
+    # Rata-rata return harian dianualisasikan
+    annual_returns = df_returns.mean() * 252
+    # Matriks kovarians dianualisasikan
+    annual_cov = df_returns.cov() * 252
+
+    num_assets = len(df_returns.columns)
+    valid_tickers = list(df_returns.columns)
+
+    # Jalankan simulasi Monte Carlo secara tervektorisasi
+    np.random.seed(42)  # Agar hasil reproduksibel
+    weights_matrix = np.random.random((num_portfolios, num_assets))
+    weights_matrix = weights_matrix / np.sum(weights_matrix, axis=1, keepdims=True)
+
+    # Return portofolio
+    p_returns = np.dot(weights_matrix, annual_returns.values)
+    # Volatilitas portofolio
+    p_variances = np.sum(np.dot(weights_matrix, annual_cov.values) * weights_matrix, axis=1)
+    p_volatilities = np.sqrt(p_variances)
+    # Sharpe Ratio
+    p_sharpes = (p_returns - risk_free_rate) / p_volatilities
+
+    # Cari portofolio optimal
+    idx_max_sharpe = np.argmax(p_sharpes)
+    idx_min_vol = np.argmin(p_volatilities)
+
+    # Hitung return & volatilitas individual
+    indiv_returns = annual_returns.to_dict()
+    indiv_vols = (df_returns.std() * np.sqrt(252)).to_dict()
+
+    return {
+        "tickers": valid_tickers,
+        "indiv_returns": indiv_returns,
+        "indiv_vols": indiv_vols,
+        "sim_returns": p_returns.tolist(),
+        "sim_vols": p_volatilities.tolist(),
+        "sim_sharpes": p_sharpes.tolist(),
+        "max_sharpe": {
+            "weights": weights_matrix[idx_max_sharpe].tolist(),
+            "return": float(p_returns[idx_max_sharpe]),
+            "volatility": float(p_volatilities[idx_max_sharpe]),
+            "sharpe": float(p_sharpes[idx_max_sharpe]),
+        },
+        "min_vol": {
+            "weights": weights_matrix[idx_min_vol].tolist(),
+            "return": float(p_returns[idx_min_vol]),
+            "volatility": float(p_volatilities[idx_min_vol]),
+            "sharpe": float(p_sharpes[idx_min_vol]),
+        }
+    }
+
+
+def hitung_analitik_dividen(portfolio: list[dict]) -> dict:
+    """
+    Menghitung histori dividen yang terkumpul dan proyeksi dividen tahunan mendatang (TTM)
+    berdasarkan entri transaksi portofolio pengguna.
+    Kembalikan ringkasan data finansial dividen.
+    """
+    from data_loader import ambil_dividend_history, ambil_fundamental, ambil_data
+
+    LOT_SIZE = 100
+    now = datetime.now()
+
+    # Kumpulkan total lot per ticker untuk kepemilikan saat ini
+    holding_summary = {}
+    for entry in portfolio:
+        t = entry.get("ticker", "")
+        if not t:
+            continue
+        lot = int(entry.get("lot", 0))
+        holding_summary[t] = holding_summary.get(t, 0) + lot
+
+    # Detail per emiten
+    detail_emiten = {}
+    total_historis = 0.0
+    proyeksi_tahunan = 0.0
+    current_portfolio_value = 0.0
+
+    for t, lot in holding_summary.items():
+        if lot <= 0:
+            continue
+
+        shares = lot * LOT_SIZE
+        fund = ambil_fundamental(t)
+        nama = fund.get("nama", t.replace(".JK", ""))
+        sektor = fund.get("sektor", "N/A")
+
+        # Ambil harga terkini untuk menghitung nilai holding dan dividend yield
+        df_price = ambil_data(t, "1mo")
+        harga_kini = float(df_price["Close"].iloc[-1]) if df_price is not None and not df_price.empty else 0.0
+        val_kini = shares * harga_kini
+        current_portfolio_value += val_kini
+
+        # Histori dividen untuk menghitung TTM dan historis diterima
+        df_div = ambil_dividend_history(t)
+
+        div_ttm_saham = 0.0
+        historis_saham = 0.0
+        dividen_terakhir = {"tanggal": "-", "nilai": 0.0}
+
+        if df_div is not None and not df_div.empty:
+            # Pastikan index timezone-naive agar aman dari perbandingan
+            if df_div.index.tz is not None:
+                df_div.index = df_div.index.tz_localize(None)
+
+            # 1. Proyeksi TTM (Dividen 365 hari terakhir)
+            df_div_ttm = df_div[df_div.index >= (now - pd.Timedelta(days=365))]
+            div_ttm_saham = float(df_div_ttm["Dividen"].sum())
+
+            # 2. Dividen Terakhir
+            latest_idx = df_div.index[0]
+            dividen_terakhir = {
+                "tanggal": latest_idx.strftime("%d %b %Y"),
+                "nilai": float(df_div["Dividen"].iloc[0])
+            }
+
+            # 3. Hitung dividen historis yang diperoleh berdasarkan tanggal beli transaksi
+            for entry in portfolio:
+                if entry.get("ticker") == t:
+                    tx_lot = int(entry.get("lot", 0))
+                    tx_shares = tx_lot * LOT_SIZE
+                    tgl_beli_str = entry.get("tanggal_beli", "")
+                    if tgl_beli_str:
+                        try:
+                            tgl_beli = pd.to_datetime(tgl_beli_str).tz_localize(None)
+                            # Cek dividen yang ex-date-nya setelah tanggal beli
+                            for div_date, div_row in df_div.iterrows():
+                                div_date_naive = div_date.tz_localize(None) if div_date.tz is not None else div_date
+                                if div_date_naive >= tgl_beli:
+                                    historis_saham += tx_shares * float(div_row["Dividen"])
+                        except Exception:
+                            pass
+
+        proj_annual = shares * div_ttm_saham
+        yield_ttm = (div_ttm_saham / harga_kini * 100) if harga_kini > 0 else 0.0
+
+        detail_emiten[t] = {
+            "nama": nama,
+            "sektor": sektor,
+            "lot": lot,
+            "shares": shares,
+            "harga_kini": harga_kini,
+            "nilai_kini": val_kini,
+            "historis_diterima": historis_saham,
+            "div_per_saham_ttm": div_ttm_saham,
+            "proyeksi_tahunan": proj_annual,
+            "yield_kini_pct": yield_ttm,
+            "dividen_terakhir": dividen_terakhir
+        }
+
+        total_historis += historis_saham
+        proyeksi_tahunan += proj_annual
+
+    return {
+        "total_historis_diterima": total_historis,
+        "proyeksi_tahunan_mendatang": proyeksi_tahunan,
+        "nilai_portofolio_kini": current_portfolio_value,
+        "yield_portofolio_pct": (proyeksi_tahunan / current_portfolio_value * 100) if current_portfolio_value > 0 else 0.0,
+        "detail_emiten": detail_emiten
+    }
+

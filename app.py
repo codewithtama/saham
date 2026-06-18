@@ -35,6 +35,9 @@ from charts import (
     buat_stochastic_chart,
     buat_volatilitas_chart,
     buat_financial_chart,
+    buat_efficient_frontier_chart,
+    buat_pie_chart_alokasi,
+    buat_bar_chart_dividen,
 )
 from data_loader import (
     SAHAM_IDX,
@@ -56,6 +59,8 @@ from features import (
     jalankan_screener,
     simpan_portfolio,
     tambah_ke_watchlist,
+    optimasi_portofolio_monte_carlo,
+    hitung_analitik_dividen,
 )
 from indicators import (
     hitung_konsensus_sinyal,
@@ -1258,115 +1263,441 @@ with tab_watchlist:
 # TAB PORTFOLIO TRACKER
 # ========================================
 with tab_portfolio:
-    st.subheader("Portfolio Tracker")
-    st.caption("Catat posisi saham kamu dan lihat unrealized P/L secara otomatis.")
-
+    st.subheader("Portfolio Tracker & Analytics")
+    
     portfolio = baca_portfolio()
 
-    # -- Form tambah posisi baru --
-    with st.expander("Tambah Posisi Baru", expanded=not bool(portfolio)):
-        opsi_saham_pf = list(SAHAM_IDX.keys()) + ["Input Ticker Manual"]
-        col_p1, col_p2 = st.columns(2)
-        with col_p1:
-            pilihan_pf = st.selectbox("Saham", opsi_saham_pf, key="pf_saham")
-            if pilihan_pf == "Input Ticker Manual":
-                raw_pf = st.text_input("Ticker (contoh: BBCA)", key="pf_manual").upper().strip()
-                ticker_pf = raw_pf if raw_pf.endswith(".JK") else raw_pf + ".JK"
-            else:
-                ticker_pf = SAHAM_IDX[pilihan_pf]
-            lot_pf = st.number_input(
-                "Jumlah Lot", min_value=1, value=1, step=1, key="pf_lot",
-                help="1 lot = 100 lembar saham di BEI."
-            )
-        with col_p2:
-            harga_beli_pf = st.number_input(
-                "Harga Beli per Lembar (Rp)", min_value=1, value=1000, step=10, key="pf_harga",
-                help="Harga beli rata-rata per lembar saham."
-            )
-            tgl_pf = st.date_input("Tanggal Beli", key="pf_tgl")
+    # Buat sub-tab di dalam tab portfolio
+    sub_tab_tracker, sub_tab_analytics, sub_tab_dividend, sub_tab_optimization = st.tabs([
+        "💰 Posisi & Transaksi",
+        "📊 Alokasi Aset",
+        "📅 Planner Dividen",
+        "⚡ Optimasi Markowitz"
+    ])
 
-        if st.button("Simpan Posisi", key="btn_pf_tambah", type="primary"):
-            if ticker_pf and lot_pf > 0 and harga_beli_pf > 0:
-                portfolio.append({
-                    "ticker": ticker_pf,
-                    "lot": lot_pf,
-                    "harga_beli": harga_beli_pf,
-                    "tanggal_beli": str(tgl_pf),
+    with sub_tab_tracker:
+        st.caption("Catat posisi saham kamu dan lihat unrealized P/L secara otomatis.")
+        # -- Form tambah posisi baru --
+        with st.expander("Tambah Posisi Baru", expanded=not bool(portfolio)):
+            opsi_saham_pf = list(SAHAM_IDX.keys()) + ["Input Ticker Manual"]
+            col_p1, col_p2 = st.columns(2)
+            with col_p1:
+                pilihan_pf = st.selectbox("Saham", opsi_saham_pf, key="pf_saham")
+                if pilihan_pf == "Input Ticker Manual":
+                    raw_pf = st.text_input("Ticker (contoh: BBCA)", key="pf_manual").upper().strip()
+                    ticker_pf = raw_pf if raw_pf.endswith(".JK") else raw_pf + ".JK"
+                else:
+                    ticker_pf = SAHAM_IDX[pilihan_pf]
+                lot_pf = st.number_input(
+                    "Jumlah Lot", min_value=1, value=1, step=1, key="pf_lot",
+                    help="1 lot = 100 lembar saham di BEI."
+                )
+            with col_p2:
+                harga_beli_pf = st.number_input(
+                    "Harga Beli per Lembar (Rp)", min_value=1, value=1000, step=10, key="pf_harga",
+                    help="Harga beli rata-rata per lembar saham."
+                )
+                tgl_pf = st.date_input("Tanggal Beli", key="pf_tgl")
+
+            if st.button("Simpan Posisi", key="btn_pf_tambah", type="primary"):
+                if ticker_pf and lot_pf > 0 and harga_beli_pf > 0:
+                    portfolio.append({
+                        "ticker": ticker_pf,
+                        "lot": lot_pf,
+                        "harga_beli": harga_beli_pf,
+                        "tanggal_beli": str(tgl_pf),
+                    })
+                    simpan_portfolio(portfolio)
+                    st.success(f"Posisi {ticker_pf.replace('.JK','')} ({lot_pf} lot @ Rp {harga_beli_pf:,}) disimpan.")
+                    st.rerun()
+                else:
+                    st.error("Lengkapi semua field sebelum menyimpan.")
+
+        # -- Tabel posisi + summary --
+        if not portfolio:
+            st.info("Portfolio masih kosong. Tambahkan posisi pertama kamu di atas.")
+        else:
+            with st.spinner("Menghitung P/L terkini..."):
+                df_pf = hitung_portfolio_summary(portfolio)
+
+            if not df_pf.empty:
+                total_modal = df_pf["_modal_raw"].sum()
+                total_nilai = df_pf["_nilai_kini_raw"].sum()
+                total_pl = df_pf["_pl_rp_raw"].sum()
+                total_pl_pct = (total_pl / total_modal * 100) if total_modal > 0 else 0.0
+                posisi_untung = int((df_pf["_pl_rp_raw"] > 0).sum())
+
+                mc1, mc2, mc3, mc4 = st.columns(4)
+                mc1.metric(
+                    "Total Modal", f"Rp {total_modal:,.0f}",
+                    help="Total modal yang diinvestasikan termasuk biaya beli broker 0.15%."
+                )
+                mc2.metric(
+                    "Nilai Portfolio Kini", f"Rp {total_nilai:,.0f}",
+                    help="Estimasi nilai jika semua posisi dijual sekarang (setelah biaya jual 0.25%)."
+                )
+                mc3.metric(
+                    "Unrealized P/L", f"Rp {total_pl:+,.0f}",
+                    delta=f"{total_pl_pct:+.2f}%",
+                    help="Total keuntungan atau kerugian belum terealisasi dari seluruh posisi."
+                )
+                mc4.metric(
+                    "Posisi Untung", f"{posisi_untung} / {len(df_pf)}",
+                    help="Jumlah posisi yang saat ini berada di atas harga beli."
+                )
+
+                st.divider()
+
+                tampil_cols = [
+                    "Ticker", "Lot", "Harga Beli (Rp)", "Harga Kini (Rp)",
+                    "Modal (Rp)", "Nilai Kini (Rp)", "P/L (Rp)", "P/L (%)", "Tgl Beli"
+                ]
+                st.dataframe(df_pf[tampil_cols], use_container_width=True, hide_index=True)
+
+                # Export portfolio ke CSV
+                csv_data = df_pf[tampil_cols].to_csv(index=False).encode('utf-8')
+                now_str = datetime.now(ZoneInfo("Asia/Jakarta")).strftime("%Y%m%d")
+                st.download_button(
+                    label="📥 Export Portfolio ke CSV",
+                    data=csv_data,
+                    file_name=f"portfolio_{now_str}.csv",
+                    mime="text/csv",
+                    key="btn_pf_export"
+                )
+
+                st.divider()
+                st.markdown("**Hapus Posisi:**")
+                idx_hapus = st.selectbox(
+                    "Pilih posisi yang ingin dihapus",
+                    options=list(range(len(portfolio))),
+                    format_func=lambda i: (
+                        f"{portfolio[i]['ticker'].replace('.JK','')} -- "
+                        f"{portfolio[i]['lot']} lot @ Rp {portfolio[i]['harga_beli']:,} "
+                        f"({portfolio[i].get('tanggal_beli', '')})"
+                    ),
+                    key="pf_hapus_select"
+                )
+                if st.button("Hapus Posisi", key="btn_pf_hapus"):
+                    portfolio.pop(idx_hapus)
+                    simpan_portfolio(portfolio)
+                    st.success("Posisi dihapus.")
+                    st.rerun()
+
+    with sub_tab_analytics:
+        if not portfolio:
+            st.info("Tambahkan saham di portofolio Anda terlebih dahulu untuk melihat analisis alokasi aset.")
+        else:
+            st.subheader("Analisis Alokasi Portofolio")
+            # Hitung alokasi emiten (Ticker) dan sektor
+            with st.spinner("Mempersiapkan analisis alokasi..."):
+                df_pf_sum = hitung_portfolio_summary(portfolio)
+                div_info = hitung_analitik_dividen(portfolio)
+
+            if not df_pf_sum.empty:
+                # 1. Alokasi Ticker
+                df_ticker_alloc = df_pf_sum.groupby("Ticker")["_nilai_kini_raw"].sum().reset_index()
+                total_val = df_ticker_alloc["_nilai_kini_raw"].sum()
+                df_ticker_alloc["Bobot (%)"] = (df_ticker_alloc["_nilai_kini_raw"] / total_val) * 100
+                df_ticker_alloc = df_ticker_alloc.sort_values(by="Bobot (%)", ascending=False)
+
+                # 2. Alokasi Sektor
+                sektors_val = {}
+                for tick_raw, detail in div_info["detail_emiten"].items():
+                    sektor_name = detail["sektor"]
+                    sektors_val[sektor_name] = sektors_val.get(sektor_name, 0.0) + detail["nilai_kini"]
+                
+                df_sektor_alloc = pd.DataFrame(list(sektors_val.items()), columns=["Sektor", "Nilai Kini"])
+                df_sektor_alloc["Bobot (%)"] = (df_sektor_alloc["Nilai Kini"] / total_val) * 100
+                df_sektor_alloc = df_sektor_alloc.sort_values(by="Bobot (%)", ascending=False)
+
+                # Tampilkan pie chart secara berdampingan
+                col_c1, col_c2 = st.columns(2)
+                with col_c1:
+                    fig_pie_t = buat_pie_chart_alokasi(
+                        df_ticker_alloc["Ticker"].tolist(),
+                        df_ticker_alloc["_nilai_kini_raw"].tolist(),
+                        "Alokasi Berdasarkan Emiten"
+                    )
+                    st.pyplot(fig_pie_t, use_container_width=True)
+                    plt.close(fig_pie_t)
+
+                with col_c2:
+                    fig_pie_s = buat_pie_chart_alokasi(
+                        df_sektor_alloc["Sektor"].tolist(),
+                        df_sektor_alloc["Nilai Kini"].tolist(),
+                        "Alokasi Berdasarkan Sektor"
+                    )
+                    st.pyplot(fig_pie_s, use_container_width=True)
+                    plt.close(fig_pie_s)
+
+                st.divider()
+                st.markdown("**Tabel Rincian Bobot Portofolio**")
+                
+                col_tbl_t, col_tbl_s = st.columns(2)
+                with col_tbl_t:
+                    st.markdown("*Distribusi Emiten:*")
+                    df_ticker_alloc_show = df_ticker_alloc.copy()
+                    df_ticker_alloc_show.columns = ["Kode Saham", "Nilai (Rp)", "Bobot Portofolio"]
+                    st.dataframe(
+                        df_ticker_alloc_show.style.format({
+                            "Nilai (Rp)": "Rp {:,.0f}",
+                            "Bobot Portofolio": "{:.2f}%"
+                        }),
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+                with col_tbl_s:
+                    st.markdown("*Distribusi Sektor:*")
+                    df_sektor_alloc_show = df_sektor_alloc.copy()
+                    df_sektor_alloc_show.columns = ["Sektor Industri", "Nilai (Rp)", "Bobot Portofolio"]
+                    st.dataframe(
+                        df_sektor_alloc_show.style.format({
+                            "Nilai (Rp)": "Rp {:,.0f}",
+                            "Bobot Portofolio": "{:.2f}%"
+                        }),
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+    with sub_tab_dividend:
+        if not portfolio:
+            st.info("Tambahkan saham di portofolio Anda terlebih dahulu untuk melihat planner dividen.")
+        else:
+            st.subheader("Dividend Planner & Analytics")
+            with st.spinner("Memuat data dividen..."):
+                div_info = hitung_analitik_dividen(portfolio)
+
+            total_received = div_info["total_historis_diterima"]
+            forward_div = div_info["proyeksi_tahunan_mendatang"]
+            port_yield = div_info["yield_portofolio_pct"]
+
+            col_d1, col_d2, col_d3 = st.columns(3)
+            col_d1.metric(
+                "Total Dividen Diterima",
+                f"Rp {total_received:,.0f}",
+                help="Total akumulasi uang dividen tunai yang telah Anda peroleh dari saham-saham ini sejak tanggal beli."
+            )
+            col_d2.metric(
+                "Proyeksi Dividen 1 Tahun Ke Depan",
+                f"Rp {forward_div:,.0f}",
+                help="Perkiraan penerimaan dividen tunai selama 12 bulan ke depan berdasarkan kepemilikan lot saat ini dan dividen setahun terakhir (TTM)."
+            )
+            col_d3.metric(
+                "Portofolio Dividend Yield",
+                f"{port_yield:.2f}%",
+                help="Persentase estimasi imbal hasil dividen tahunan terhadap nilai pasar portofolio saat ini."
+            )
+
+            st.divider()
+
+            # Chart dividen
+            emiten_list = []
+            proj_div_list = []
+            for t, detail in div_info["detail_emiten"].items():
+                if detail["proyeksi_tahunan"] > 0:
+                    emiten_list.append(t)
+                    proj_div_list.append(detail["proyeksi_tahunan"])
+
+            if proj_div_list:
+                fig_bar_div = buat_bar_chart_dividen(
+                    emiten_list, proj_div_list, "Kontribusi Proyeksi Dividen Tahunan per Saham"
+                )
+                st.pyplot(fig_bar_div, use_container_width=True)
+                plt.close(fig_bar_div)
+            else:
+                st.info("Belum ada emiten dalam portofolio Anda yang membagikan dividen dalam 12 bulan terakhir.")
+
+            st.divider()
+            st.markdown("**Detail Dividen Per Emiten**")
+            
+            rows_div_detail = []
+            for t, d in div_info["detail_emiten"].items():
+                rows_div_detail.append({
+                    "Saham": t.replace(".JK", ""),
+                    "Nama Emiten": d["nama"],
+                    "Jumlah Kepemilikan": f"{d['lot']} lot ({d['shares']:,} lembar)",
+                    "Dividen TTM / Saham": f"Rp {d['div_per_saham_ttm']:,.2f}",
+                    "Proyeksi Setahun": f"Rp {d['proyeksi_tahunan']:,.0f}",
+                    "Yield Saham": f"{d['yield_kini_pct']:.2f}%",
+                    "Dividen Terakhir": f"{d['dividen_terakhir']['nilai']:.1f} ({d['dividen_terakhir']['tanggal']})",
+                    "Histori Diterima": f"Rp {d['historis_diterima']:,.0f}"
                 })
-                simpan_portfolio(portfolio)
-                st.success(f"Posisi {ticker_pf.replace('.JK','')} ({lot_pf} lot @ Rp {harga_beli_pf:,}) disimpan.")
-                st.rerun()
-            else:
-                st.error("Lengkapi semua field sebelum menyimpan.")
 
-    # -- Tabel posisi + summary --
-    if not portfolio:
-        st.info("Portfolio masih kosong. Tambahkan posisi pertama kamu di atas.")
-    else:
-        with st.spinner("Menghitung P/L terkini..."):
-            df_pf = hitung_portfolio_summary(portfolio)
+            df_div_detail = pd.DataFrame(rows_div_detail)
+            st.dataframe(df_div_detail, use_container_width=True, hide_index=True)
 
-        if not df_pf.empty:
-            total_modal = df_pf["_modal_raw"].sum()
-            total_nilai = df_pf["_nilai_kini_raw"].sum()
-            total_pl = df_pf["_pl_rp_raw"].sum()
-            total_pl_pct = (total_pl / total_modal * 100) if total_modal > 0 else 0.0
-            posisi_untung = int((df_pf["_pl_rp_raw"] > 0).sum())
+    with sub_tab_optimization:
+        st.subheader("Modern Portfolio Optimization (Markowitz)")
+        st.caption(
+            "Mengoptimalkan alokasi portofolio Anda menggunakan Teori Portofolio Modern (Mean-Variance) "
+            "dengan simulasi Monte Carlo 10.000 kombinasi portofolio acak berdasarkan kinerja 1 tahun terakhir."
+        )
 
-            mc1, mc2, mc3, mc4 = st.columns(4)
-            mc1.metric(
-                "Total Modal", f"Rp {total_modal:,.0f}",
-                help="Total modal yang diinvestasikan termasuk biaya beli broker 0.15%."
+        # 1. Pilih Saham untuk Optimasi
+        tickers_pf_unique = list({e["ticker"] for e in portfolio if e.get("ticker")})
+        
+        st.markdown("**1. Atur Parameter Optimasi**")
+        col_op1, col_op2 = st.columns([2, 1])
+        with col_op1:
+            pilihan_saham_opt = st.multiselect(
+                "Pilih Saham yang Ingin Dioptimasi",
+                options=list(SAHAM_IDX.keys()) + ["Input Ticker Manual"],
+                default=[list(SAHAM_IDX.keys())[i] for i in [0, 1, 4, 7] if i < len(SAHAM_IDX)] if not tickers_pf_unique else [],
+                key="opt_saham_select",
+                help="Pilih minimal 2 saham. Secara default diisi oleh saham portofolio Anda (jika ada)."
             )
-            mc2.metric(
-                "Nilai Portfolio Kini", f"Rp {total_nilai:,.0f}",
-                help="Estimasi nilai jika semua posisi dijual sekarang (setelah biaya jual 0.25%)."
-            )
-            mc3.metric(
-                "Unrealized P/L", f"Rp {total_pl:+,.0f}",
-                delta=f"{total_pl_pct:+.2f}%",
-                help="Total keuntungan atau kerugian belum terealisasi dari seluruh posisi."
-            )
-            mc4.metric(
-                "Posisi Untung", f"{posisi_untung} / {len(df_pf)}",
-                help="Jumlah posisi yang saat ini berada di atas harga beli."
+            
+            # Daftarkan ticker untuk dihitung
+            opt_tickers = []
+            for p in pilihan_saham_opt:
+                if p == "Input Ticker Manual":
+                    st.info("Untuk input manual, gunakan kotak input di bawah.")
+                else:
+                    opt_tickers.append(SAHAM_IDX[p])
+
+            # Tambahan input manual
+            if "Input Ticker Manual" in pilihan_saham_opt or not pilihan_saham_opt:
+                raw_opt_manual = st.text_input(
+                    "Tambahkan Ticker Manual (Pisah Koma, contoh: BBCA, TLKM, ADRO)",
+                    value=", ".join([t.replace(".JK","") for t in tickers_pf_unique]) if tickers_pf_unique else "BBCA, TLKM",
+                    key="opt_manual_tickers"
+                )
+                manual_list = [t.strip().upper() for t in raw_opt_manual.split(",") if t.strip()]
+                opt_tickers.extend([t if t.endswith(".JK") else t + ".JK" for t in manual_list])
+            
+            # Bersihkan duplikat
+            opt_tickers = list(dict.fromkeys(opt_tickers))
+
+        with col_op2:
+            rf_rate = st.number_input(
+                "Risk-Free Rate (%)",
+                min_value=0.0, max_value=20.0, value=6.0, step=0.25,
+                help="Suku bunga bebas risiko (misal: BI-Rate atau SBN 10 Tahun). Default 6%."
+            ) / 100.0
+
+            opt_capital = st.number_input(
+                "Target Modal Investasi (Rp)",
+                min_value=1000000, value=50000000, step=5000000,
+                format="%d",
+                help="Jumlah dana dingin yang ingin dialokasikan ke portofolio optimal ini."
             )
 
-            st.divider()
+        if len(opt_tickers) < 2:
+            st.warning("Silakan pilih minimal 2 saham yang berbeda untuk melakukan optimasi.")
+        else:
+            if st.button("🚀 Jalankan Optimasi Portofolio", key="btn_run_optimization", type="primary"):
+                with st.spinner("Mengunduh data historis & menjalankan simulasi Monte Carlo..."):
+                    opt_res = optimasi_portofolio_monte_carlo(opt_tickers, rf_rate)
 
-            tampil_cols = [
-                "Ticker", "Lot", "Harga Beli (Rp)", "Harga Kini (Rp)",
-                "Modal (Rp)", "Nilai Kini (Rp)", "P/L (Rp)", "P/L (%)", "Tgl Beli"
-            ]
-            st.dataframe(df_pf[tampil_cols], use_container_width=True, hide_index=True)
+                if opt_res is None:
+                    st.error("Gagal melakukan optimasi. Pastikan seluruh ticker valid dan memiliki data historis minimal 1 tahun.")
+                else:
+                    st.success("Optimasi berhasil diselesaikan dalam 10,000 skenario!")
 
-            # Export portfolio ke CSV
-            csv_data = df_pf[tampil_cols].to_csv(index=False).encode('utf-8')
-            now_str = datetime.now(ZoneInfo("Asia/Jakarta")).strftime("%Y%m%d")
-            st.download_button(
-                label="📥 Export Portfolio ke CSV",
-                data=csv_data,
-                file_name=f"portfolio_{now_str}.csv",
-                mime="text/csv",
-                key="btn_pf_export"
-            )
+                    # Simpan hasil ke session state agar tetap ada saat re-render
+                    st.session_state["opt_res"] = opt_res
+                    st.session_state["opt_tickers"] = opt_tickers
+                    st.session_state["opt_capital"] = opt_capital
 
-            st.divider()
-            st.markdown("**Hapus Posisi:**")
-            idx_hapus = st.selectbox(
-                "Pilih posisi yang ingin dihapus",
-                options=list(range(len(portfolio))),
-                format_func=lambda i: (
-                    f"{portfolio[i]['ticker'].replace('.JK','')} -- "
-                    f"{portfolio[i]['lot']} lot @ Rp {portfolio[i]['harga_beli']:,} "
-                    f"({portfolio[i].get('tanggal_beli', '')})"
-                ),
-                key="pf_hapus_select"
-            )
-            if st.button("Hapus Posisi", key="btn_pf_hapus"):
-                portfolio.pop(idx_hapus)
-                simpan_portfolio(portfolio)
-                st.success("Posisi dihapus.")
+            # Tampilkan hasil jika ada di session state
+            if "opt_res" in st.session_state:
+                res = st.session_state["opt_res"]
+                cap = st.session_state["opt_capital"]
+                ticks = st.session_state["opt_tickers"]
+
+                # 2. Grafik Efficient Frontier
+                fig_ef = buat_efficient_frontier_chart(
+                    res["sim_vols"],
+                    res["sim_returns"],
+                    res["sim_sharpes"],
+                    res["max_sharpe"],
+                    res["min_vol"],
+                    ticks
+                )
+                st.pyplot(fig_ef, use_container_width=True)
+                plt.close(fig_ef)
+
+                st.divider()
+                st.subheader("Rekomendasi Bobot Alokasi Portofolio")
+
+                col_o1, col_o2 = st.columns(2)
+                
+                with col_o1:
+                    st.markdown("### 🏆 Skenario 1: Max Sharpe Ratio (Optimal)")
+                    st.caption("Pilihan terbaik bagi investor yang ingin **keuntungan tertinggi per satuan risiko**.")
+                    st.markdown(
+                        f"""
+                        <div style="background-color: #0d0d0d; border: 1px solid #ff1744; padding: 10px; border-radius: 0px; font-family: 'JetBrains Mono', monospace; margin-bottom: 12px;">
+                            <div style="color: #ff1744; font-weight: bold; font-size: 13px;">METRIK PORTOFOLIO:</div>
+                            <div style="margin-top: 5px;">📈 Return Ekspektasi: <span style="color: #ffffff; font-weight: bold;">{res['max_sharpe']['return']*100:.2f}% / tahun</span></div>
+                            <div>📉 Volatilitas (Risiko): <span style="color: #ffffff; font-weight: bold;">{res['max_sharpe']['volatility']*100:.2f}% / tahun</span></div>
+                            <div>⚖️ Sharpe Ratio: <span style="color: #ffffff; font-weight: bold;">{res['max_sharpe']['sharpe']:.3f}</span></div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True
+                    )
+
+                    # Tabel Bobot Max Sharpe
+                    rows_ms = []
+                    for t, w in zip(res["tickers"], res["max_sharpe"]["weights"]):
+                        val_alloc = cap * w
+                        
+                        # Ambil harga terkini emiten untuk menghitung konversi lot
+                        df_price = ambil_data(t, "1mo")
+                        harga_s = float(df_price["Close"].iloc[-1]) if df_price is not None and not df_price.empty else 1.0
+                        
+                        lembar_rekom = val_alloc / harga_s
+                        lot_rekom = round(lembar_rekom / 100)
+                        lot_rekom = max(1, lot_rekom) if w > 0.02 else 0 # Filter bobot sangat kecil
+
+                        rows_ms.append({
+                            "Saham": t.replace(".JK", ""),
+                            "Bobot (%)": f"{w*100:.2f}%",
+                            "Porsi Dana": f"Rp {val_alloc:,.0f}",
+                            "Harga Terakhir": f"Rp {harga_s:,.0f}",
+                            "Estimasi Beli": f"{lot_rekom:,} lot" if lot_rekom > 0 else "0 lot (Abaikan)"
+                        })
+                    df_ms = pd.DataFrame(rows_ms)
+                    st.dataframe(df_ms, use_container_width=True, hide_index=True)
+
+                with col_o2:
+                    st.markdown("### 🛡️ Skenario 2: Minimum Volatility (Aman)")
+                    st.caption("Pilihan terbaik bagi investor yang mengutamakan **kestabilan harga dan risiko kerugian terkecil**.")
+                    st.markdown(
+                        f"""
+                        <div style="background-color: #0d0d0d; border: 1px solid #00ffff; padding: 10px; border-radius: 0px; font-family: 'JetBrains Mono', monospace; margin-bottom: 12px;">
+                            <div style="color: #00ffff; font-weight: bold; font-size: 13px;">METRIK PORTOFOLIO:</div>
+                            <div style="margin-top: 5px;">📈 Return Ekspektasi: <span style="color: #ffffff; font-weight: bold;">{res['min_vol']['return']*100:.2f}% / tahun</span></div>
+                            <div>📉 Volatilitas (Risiko): <span style="color: #ffffff; font-weight: bold;">{res['min_vol']['volatility']*100:.2f}% / tahun</span></div>
+                            <div>⚖️ Sharpe Ratio: <span style="color: #ffffff; font-weight: bold;">{res['min_vol']['sharpe']:.3f}</span></div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True
+                    )
+
+                    # Tabel Bobot Min Vol
+                    rows_mv = []
+                    for t, w in zip(res["tickers"], res["min_vol"]["weights"]):
+                        val_alloc = cap * w
+                        
+                        df_price = ambil_data(t, "1mo")
+                        harga_s = float(df_price["Close"].iloc[-1]) if df_price is not None and not df_price.empty else 1.0
+                        
+                        lembar_rekom = val_alloc / harga_s
+                        lot_rekom = round(lembar_rekom / 100)
+                        lot_rekom = max(1, lot_rekom) if w > 0.02 else 0
+
+                        rows_mv.append({
+                            "Saham": t.replace(".JK", ""),
+                            "Bobot (%)": f"{w*100:.2f}%",
+                            "Porsi Dana": f"Rp {val_alloc:,.0f}",
+                            "Harga Terakhir": f"Rp {harga_s:,.0f}",
+                            "Estimasi Beli": f"{lot_rekom:,} lot" if lot_rekom > 0 else "0 lot (Abaikan)"
+                        })
+                    df_mv = pd.DataFrame(rows_mv)
+                    st.dataframe(df_mv, use_container_width=True, hide_index=True)
+
                 st.rerun()
 
 

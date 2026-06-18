@@ -816,3 +816,156 @@ def buat_korelasi_chart(tickers: list[str], dfs: list[pd.DataFrame]) -> plt.Figu
 
     plt.tight_layout()
     return fig
+
+
+def buat_efficient_frontier_chart(
+    sim_vols: list[float],
+    sim_returns: list[float],
+    sim_sharpes: list[float],
+    max_sharpe: dict,
+    min_vol: dict,
+    tickers: list[str]
+) -> plt.Figure:
+    fig, ax = plt.subplots(figsize=(13, 5.5), facecolor="#000000")
+    ax.set_facecolor("#000000")
+
+    # Konversi ke persen
+    vols_pct = np.array(sim_vols) * 100
+    rets_pct = np.array(sim_returns) * 100
+
+    # Scatter plot titik portofolio dengan colormap plasma
+    sc = ax.scatter(
+        vols_pct, rets_pct, c=sim_sharpes, cmap="plasma", marker="o", s=8, alpha=0.3
+    )
+
+    # Colorbar
+    cbar = fig.colorbar(sc, ax=ax, fraction=0.03, pad=0.03)
+    cbar.ax.yaxis.set_tick_params(color="#8b949e", labelsize=8)
+    cbar.set_label("Sharpe Ratio", color="#ffa500", fontsize=9, fontweight="bold")
+    plt.setp(cbar.ax.yaxis.get_ticklabels(), color="#8b949e")
+
+    # Tandai Max Sharpe (Bintang Merah)
+    ax.scatter(
+        max_sharpe["volatility"] * 100,
+        max_sharpe["return"] * 100,
+        color="#ff1744",
+        marker="*",
+        s=250,
+        label="Maks Sharpe Ratio (Kombinasi Optimal)",
+        edgecolors="black",
+        linewidths=1.2,
+        zorder=5
+    )
+
+    # Tandai Min Volatility (Bintang Cyan)
+    ax.scatter(
+        min_vol["volatility"] * 100,
+        min_vol["return"] * 100,
+        color="#00ffff",
+        marker="*",
+        s=250,
+        label="Min Risiko (Volatilitas Terendah)",
+        edgecolors="black",
+        linewidths=1.2,
+        zorder=5
+    )
+
+    ax.set_xlabel("Risiko (Volatilitas Ekspektasi Tahunan %)", color="#8b949e", fontsize=9, fontweight="bold")
+    ax.set_ylabel("Imbal Hasil (Return Ekspektasi Tahunan %)", color="#8b949e", fontsize=9, fontweight="bold")
+    ax.tick_params(colors="#8b949e", labelsize=8)
+
+    ax.grid(color="#121212", linestyle="-", linewidth=0.8)
+    for spine in ax.spines.values():
+        spine.set_color("#222222")
+
+    ax.set_title(
+        f"Alokasi Portofolio Optimal (Efficient Frontier) - {', '.join([t.replace('.JK', '') for t in tickers])}",
+        color="#ffa500", fontsize=11, loc="left", fontweight="bold", pad=12
+    )
+
+    ax.legend(
+        loc="upper left",
+        fontsize=8.5,
+        labelcolor="#ffffff",
+        framealpha=0.5,
+        facecolor="#080808",
+        edgecolor="#333333"
+    )
+
+    plt.tight_layout()
+    return fig
+
+
+def buat_pie_chart_alokasi(labels: list[str], values: list[float], judul: str) -> plt.Figure:
+    fig, ax = plt.subplots(figsize=(6, 5), facecolor="#000000")
+    ax.set_facecolor("#000000")
+
+    # Buat palet warna kustom bernuansa neon gelap
+    colors = ["#ffa500", "#00ffff", "#00e676", "#ff00ff", "#ff1744", "#3d5afe", "#d500f9", "#00e5ff"]
+    colors = colors[:len(labels)]
+    if len(labels) > len(colors):
+        # Tambahkan warna berulang jika emiten > 8
+        colors = colors * (len(labels) // len(colors) + 1)
+        colors = colors[:len(labels)]
+
+    # Draw pie chart (Donut Style)
+    wedges, texts, autotexts = ax.pie(
+        values,
+        labels=labels,
+        autopct="%1.1f%%",
+        startangle=140,
+        colors=colors,
+        textprops=dict(color="#ffffff", fontsize=8.5, fontweight="bold"),
+        wedgeprops=dict(width=0.4, edgecolor="#000000", linewidth=1.5)
+    )
+
+    # Sesuaikan style teks agar tidak tabrakan
+    for autotext in autotexts:
+        autotext.set_fontsize(8.5)
+        autotext.set_color("#000000")
+
+    ax.set_title(judul, color="#ffa500", fontsize=11, fontweight="bold", pad=15, loc="center")
+    plt.tight_layout()
+    return fig
+
+
+def buat_bar_chart_dividen(tickers: list[str], values: list[float], judul: str) -> plt.Figure:
+    fig, ax = plt.subplots(figsize=(13, 4.5), facecolor="#000000")
+    ax.set_facecolor("#000000")
+
+    # Bersihkan nama ticker
+    clean_tickers = [t.replace(".JK", "") for t in tickers]
+
+    # Bar chart
+    bars = ax.bar(clean_tickers, values, color="#00e676", alpha=0.8, width=0.5)
+
+    # Tambahkan label nilai di atas bar
+    for bar in bars:
+        h = bar.get_height()
+        if h > 0:
+            if h >= 1e6:
+                label_val = f"Rp {h / 1e6:.2f} jt"
+            elif h >= 1e3:
+                label_val = f"Rp {h / 1e3:.0f} rb"
+            else:
+                label_val = f"Rp {h:,.0f}"
+            ax.annotate(
+                label_val,
+                xy=(bar.get_x() + bar.get_width() / 2, h),
+                xytext=(0, 4),  # offset 4 pt vertical
+                textcoords="offset points",
+                ha="center", va="bottom",
+                color="#00e676", fontsize=8, fontweight="bold"
+            )
+
+    ax.set_ylabel("Estimasi Dividen (Rp)", color="#ffa500", fontsize=9, fontweight="bold")
+    ax.tick_params(colors="#8b949e", labelsize=8)
+
+    ax.grid(color="#121212", linestyle="-", linewidth=0.8)
+    for spine in ax.spines.values():
+        spine.set_color("#222222")
+
+    ax.set_title(judul, color="#ffa500", fontsize=11, fontweight="bold", pad=15, loc="left")
+    plt.tight_layout()
+    return fig
+
